@@ -1,18 +1,38 @@
 services:
-  postgres:
+  # ── WRITE DB: event store (domain_events) + snapshot (users) ──────────
+  postgres-write:
     image: postgres:16-alpine
-    container_name: its-postgres
+    container_name: its-postgres-write
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USERNAME:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
-      POSTGRES_DB: ${DB_NAME:-users_db}
+      POSTGRES_USER: ${WRITE_DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${WRITE_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${WRITE_DB_NAME:-users_write}
     ports:
-      - '${DB_PORT:-5432}:5432'
+      - '${WRITE_DB_PORT:-5433}:5432'
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata_write:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DB_USERNAME:-postgres}']
+      test: ['CMD-SHELL', 'pg_isready -U ${WRITE_DB_USERNAME:-postgres}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── READ DB: modelo de lectura (user_projections) ────────────────────
+  postgres-read:
+    image: postgres:16-alpine
+    container_name: its-postgres-read
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${READ_DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${READ_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${READ_DB_NAME:-users_read}
+    ports:
+      - '${READ_DB_PORT:-5434}:5432'
+    volumes:
+      - pgdata_read:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${READ_DB_USERNAME:-postgres}']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -50,4 +70,5 @@ services:
       retries: 10
 
 volumes:
-  pgdata:
+  pgdata_write:
+  pgdata_read:
