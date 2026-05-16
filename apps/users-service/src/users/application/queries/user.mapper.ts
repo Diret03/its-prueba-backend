@@ -1,8 +1,8 @@
 import { UserView } from '@contracts';
-import { UserOrmEntity } from '../../infrastructure/user.orm-entity';
+import { UserProjectionOrmEntity } from '../../infrastructure/user-projection.orm-entity';
 
-/** Proyección read-model: entidad de persistencia -> vista pública (CQRS). */
-export function toUserView(row: UserOrmEntity): UserView {
+/** Modelo de lectura (READ DB) -> vista pública. */
+export function toUserView(row: UserProjectionOrmEntity): UserView {
   return {
     id: row.id,
     firstName: row.firstName,
