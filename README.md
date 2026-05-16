@@ -102,3 +102,57 @@ curl -X PUT http://localhost:3000/users/<id> \
 curl -X DELETE http://localhost:3000/users/<id>
 ```
 
+
+## Rama `feature/cqrs-event-sourcing` (CQRS físico + Event Sourcing)
+
+`main` implementa **CQRS lógico** (buses separados, una sola tabla `users`)
+respetando la restricción del PDF. Esta rama es la **variante completa**
+que materializa el diagrama original de 3 tablas.
+
+### Diferencias
+
+- **Event Sourcing:** la fuente de verdad es el event store `domain_events`
+  (append-only, versionado con UNIQUE `(aggregateId, version)` para
+  concurrencia optimista). El agregado se reconstruye reproduciendo su
+  stream (`UserAggregate.fromHistory`).
+- **CQRS físico:** dos bases PostgreSQL **separadas**:
+  - **WRITE DB** (`postgres-write` :5433): `domain_events` (fuente de
+    verdad) + `users` (snapshot de estado actual; da unicidad de email).
+  - **READ DB** (`postgres-read` :5434): `user_projections` (modelo de
+    lectura denormalizado).
+- **Proyector:** un `EventsHandler` consume los Domain Events tras
+  `aggregate.commit()` y mantiene el modelo de lectura → **consistencia
+  eventual write→read** (intencional en CQRS físico).
+- Las queries (`GET`) leen de la READ DB; los comandos escriben en la
+  WRITE DB. El borrado elimina snapshot y proyección pero **conserva el
+  stream de eventos** (auditoría / reconstrucción).
+
+### Ejecución
+
+```bash
+git checkout feature/cqrs-event-sourcing
+cp .env.example .env
+docker compose up -d            # postgres-write :5433, postgres-read :5434, kafka
+npm install && npm run build
+npm run start:users             # microservicio (2 conexiones TypeORM)
+npm run start:gateway
+```
+
+### Inspeccionar la separación
+
+```bash
+# Event store + snapshot (WRITE DB)
+docker exec its-postgres-write psql -U postgres -d users_write \
+  -c 'select "aggregateId",version,"eventType" from domain_events order by 1,2;'
+docker exec its-postgres-write psql -U postgres -d users_write \
+  -c 'select id,email,"isActive" from users;'
+
+# Modelo de lectura (READ DB) — no contiene domain_events
+docker exec its-postgres-read psql -U postgres -d users_read \
+  -c 'select id,email,"isActive",version from user_projections;'
+```
+
+Tras `POST/PUT/DELETE` sobre un usuario, `domain_events` acumula
+`UserCreated(v1) → UserUpdated(v2) → UserDeleted(v3)`; el snapshot y la
+proyección reflejan el estado actual y el `GET` (READ DB) va ~1 s por
+detrás (consistencia eventual).
