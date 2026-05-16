@@ -1,7 +1,6 @@
 # ITS — Backend: Gestión de Usuarios (Microservicios NestJS)
 
-Solución a la **Prueba de Conocimientos (ITS)**. Sistema de gestión de
-usuarios con arquitectura de microservicios, donde el **API Gateway solo
+Sistema de gestión de usuarios con arquitectura de microservicios, donde el **API Gateway solo
 emite/recibe mensajes Kafka** y un **Microservicio de Usuarios** concentra
 la lógica de negocio con **DDD + CQRS + Domain Events** y persiste en
 **PostgreSQL** mediante **TypeORM (Repository Pattern)**.
@@ -30,10 +29,6 @@ la lógica de negocio con **DDD + CQRS + Domain Events** y persiste en
 - **Persistencia**: única tabla `users` (según la nota del PDF) con email
   único + índice, audit fields (`createdAt`/`updatedAt`) y transacciones ACID.
 
-> Nota: por la indicación del PDF ("para el motor de bases de datos solo
-> tomar en cuenta la tabla de usuario") el Event Sourcing se implementa a
-> nivel de patrón en código (Domain Events sobre el agregado) sin tablas
-> `domain_events` / `user_projections`.
 
 ## Estructura
 
@@ -53,11 +48,11 @@ docker-compose.yml  PostgreSQL + Kafka + Zookeeper
 - Node.js 20+ y npm
 - Docker + Docker Compose
 
-## Puesta en marcha
+## Ejecución
 
 ```bash
 # 1. Variables de entorno
-cp .env.example .env        # (Windows PowerShell: copy .env.example .env)
+cp .env.example .env       
 
 # 2. Infraestructura (PostgreSQL en :5433, Kafka en :9092)
 docker compose up -d
@@ -73,8 +68,6 @@ npm run start:users         # microservicio de usuarios (consumer Kafka)
 npm run start:gateway       # API Gateway REST en http://localhost:3000
 ```
 
-> El puerto de PostgreSQL es **5433** para no chocar con una instalación
-> nativa de PostgreSQL en 5432. Ajustable en `.env` (`DB_PORT`).
 
 ## API REST (gateway, `http://localhost:3000`)
 
@@ -109,13 +102,3 @@ curl -X PUT http://localhost:3000/users/<id> \
 curl -X DELETE http://localhost:3000/users/<id>
 ```
 
-Validaciones: email inválido o campos vacíos → **400**. Email duplicado →
-rechazado por el dominio (`ConflictException`, visible en el log del
-microservicio; el gateway ya respondió `202` por ser asíncrono).
-
-## Verificación realizada
-
-CRUD completo probado end-to-end (crear, listar, detalle, actualizar,
-eliminar), validación `400`, e idempotencia de email duplicado. Los Domain
-Events (`UserCreated/Updated/Deleted`) se registran en el log del
-microservicio.

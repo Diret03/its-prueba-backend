@@ -1,0 +1,250 @@
+{
+  "info": {
+    "name": "ITS - Gestión de Usuarios (Backend)",
+    "_postman_id": "b2f1a7e4-9c3d-4f2a-8a11-its-users-0001",
+    "description": "Colección para probar el API Gateway del sistema de gestión de usuarios (NestJS + Kafka + DDD/CQRS).\n\n## Notas importantes\n\n- **Base URL:** variable `{{baseUrl}}` (por defecto http://localhost:3000).\n- **Consistencia eventual:** las escrituras (POST/PUT/DELETE) responden **202 Accepted**; el cambio se procesa de forma asíncrona vía Kafka y tarda ~1 s en reflejarse en las lecturas. Tras un POST/PUT/DELETE, espera un momento antes de hacer GET.\n- **`{{userId}}`:** la petición *Listar usuarios* guarda automáticamente el id del último usuario en la variable de colección `{{userId}}`, que usan *Obtener por ID*, *Actualizar* y *Eliminar*.\n\n## Flujo recomendado\n\n1. Crear usuario\n2. (esperar ~1 s) Listar usuarios  → guarda `{{userId}}`\n3. Obtener usuario por ID\n4. Actualizar usuario → (esperar ~1 s) Listar/Obtener para confirmar\n5. Eliminar usuario → (esperar ~1 s) Listar para confirmar\n6. Casos de validación (email inválido / duplicado)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000", "type": "string" },
+    { "key": "userId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Crear usuario (POST /users)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Diego\",\n  \"lastName\": \"Recalde\",\n  \"email\": \"diego@example.com\"\n}"
+        },
+        "description": "Crea un usuario. Responde **202 Accepted** (el gateway solo emite el evento Kafka; el microservicio lo procesa de forma asíncrona). Espera ~1 s antes de listar."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 202 Accepted', function () {",
+              "  pm.response.to.have.status(202);",
+              "});",
+              "pm.test('Respuesta de aceptación', function () {",
+              "  var b = pm.response.json();",
+              "  pm.expect(b).to.have.property('status', 'accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "2. Crear segundo usuario (POST /users)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Ana\",\n  \"lastName\": \"Lopez\",\n  \"email\": \"ana@example.com\"\n}"
+        },
+        "description": "Crea un segundo usuario para tener más datos en la lista."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 202 Accepted', function () {",
+              "  pm.response.to.have.status(202);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "3. Listar usuarios (GET /users)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] },
+        "description": "Lista todos los usuarios. Guarda el id del último usuario en `{{userId}}` para las siguientes peticiones. **Ejecuta esta petición ~1 s después de un POST/PUT/DELETE** (consistencia eventual)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 OK', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('La respuesta es un arreglo', function () {",
+              "  pm.expect(pm.response.json()).to.be.an('array');",
+              "});",
+              "var data = pm.response.json();",
+              "if (Array.isArray(data) && data.length > 0) {",
+              "  pm.collectionVariables.set('userId', data[data.length - 1].id);",
+              "  console.log('userId guardado:', data[data.length - 1].id);",
+              "} else {",
+              "  console.log('Lista vacía: si acabas de crear, espera ~1 s y reintenta (consistencia eventual).');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "4. Obtener usuario por ID (GET /users/:id)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{userId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["users", "{{userId}}"]
+        },
+        "description": "Obtiene un usuario por su id. Requiere haber ejecutado antes *Listar usuarios* (para tener `{{userId}}`)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 OK', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Devuelve el usuario solicitado', function () {",
+              "  var u = pm.response.json();",
+              "  pm.expect(u).to.have.property('id', pm.collectionVariables.get('userId'));",
+              "  pm.expect(u).to.have.property('email');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "5. Actualizar usuario (PUT /users/:id)",
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{userId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["users", "{{userId}}"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lastName\": \"Recalde-Editado\",\n  \"isActive\": false\n}"
+        },
+        "description": "Actualiza campos del usuario. Responde **202 Accepted**. Espera ~1 s y vuelve a *Obtener por ID* para confirmar el cambio."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 202 Accepted', function () {",
+              "  pm.response.to.have.status(202);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "6. Eliminar usuario (DELETE /users/:id)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/users/{{userId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["users", "{{userId}}"]
+        },
+        "description": "Elimina el usuario. Responde **202 Accepted**. Espera ~1 s y lista para confirmar que ya no aparece."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 202 Accepted', function () {",
+              "  pm.response.to.have.status(202);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "7. Validación: email inválido (POST /users) → 400",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"X\",\n  \"lastName\": \"Y\",\n  \"email\": \"no-es-email\"\n}"
+        },
+        "description": "El ValidationPipe del gateway rechaza el email inválido antes de emitir el evento. Debe responder **400 Bad Request**."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 400 Bad Request', function () {",
+              "  pm.response.to.have.status(400);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": []
+    },
+    {
+      "name": "8. Negocio: email duplicado (POST /users)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"firstName\": \"Duplicado\",\n  \"lastName\": \"Duplicado\",\n  \"email\": \"ana@example.com\"\n}"
+        },
+        "description": "El gateway responde **202** (es asíncrono) pero el microservicio rechaza el email duplicado por regla de dominio (ConflictException). El rechazo se ve en el **log del microservicio**, no en esta respuesta. Verifica luego con *Listar usuarios* que no se creó un duplicado."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 202 (gateway asíncrono)', function () {",
+              "  pm.response.to.have.status(202);",
+              "});",
+              "console.log('El rechazo por email duplicado aparece en el log del users-service.');"
+            ]
+          }
+        }
+      ],
+      "response": []
+    }
+  ]
+}
