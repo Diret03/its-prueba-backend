@@ -156,3 +156,39 @@ Tras `POST/PUT/DELETE` sobre un usuario, `domain_events` acumula
 `UserCreated(v1) → UserUpdated(v2) → UserDeleted(v3)`; el snapshot y la
 proyección reflejan el estado actual y el `GET` (READ DB) va ~1 s por
 detrás (consistencia eventual).
+
+## Rama `feature/sync-request-reply` (escrituras síncronas request/reply)
+
+Variante construida sobre `feature/cqrs-event-sourcing`. Cambia el modelo
+de comunicación del gateway para poder **devolver respuestas y errores al
+cliente**.
+
+### Diferencias
+
+- **Todo es request/reply:** el gateway hace `send()` (no `emit()`) en los
+  5 endpoints y el microservicio expone `@MessagePattern` para todo.
+- **Escrituras síncronas:** `POST` → `201` con el usuario creado, `PUT` →
+  `200` con el usuario actualizado, `DELETE` → `200` `{ id }`. Ya no hay
+  `202`.
+- **Errores propagados:** los `HttpException` del dominio/aplicación
+  (`ConflictException`, `NotFoundException`) se traducen en el controlador
+  del microservicio a `RpcException({ statusCode, message })`; el gateway
+  los reconstruye como código HTTP real:
+  - email duplicado → **409** con el mensaje original;
+  - usuario inexistente → **404**;
+  - email inválido → **400** (ValidationPipe del gateway).
+- El recurso devuelto se lee del **snapshot `users`** tras guardar
+  (timestamps reales), sin esperar a la proyección.
+
+### Qué NO cambia
+
+Event Sourcing y el proyector son idénticos: `domain_events` sigue siendo
+append-only (`v1→v2→v3`) y el modelo de lectura (`GET`) sigue siendo
+**eventualmente consistente**. Lo único síncrono ahora es la
+**confirmación de escritura**.
+
+### Trade-off
+
+Se sacrifica el principio "el gateway solo emite eventos" (acoplamiento
+temporal gateway↔microservicio) a cambio de **feedback de errores
+inmediato** al usuario. Decisión consciente y documentada.
