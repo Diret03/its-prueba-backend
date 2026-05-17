@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { UserView } from '@contracts';
 import { UserAggregate } from '../domain/user.aggregate';
 import { DomainEventOrmEntity } from './domain-event.orm-entity';
 import { UserOrmEntity } from './user.orm-entity';
@@ -83,6 +84,27 @@ export class EventSourcedUserRepository {
       .getRepository(UserOrmEntity)
       .count({ where: { email } });
     return count > 0;
+  }
+
+  /**
+   * Estado actual leído del snapshot (WRITE DB) como UserView, con
+   * timestamps reales. Se usa para devolver el recurso en las
+   * respuestas síncronas de escritura.
+   */
+  async getSnapshotView(id: string): Promise<UserView | null> {
+    const row = await this.write
+      .getRepository(UserOrmEntity)
+      .findOne({ where: { id } });
+    if (!row) return null;
+    return {
+      id: row.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      isActive: row.isActive,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
   }
 
   /** Stream completo de eventos (auditoría / verificación). */
