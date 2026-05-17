@@ -3,8 +3,7 @@ import {
   Controller,
   Delete,
   Get,
-  HttpCode,
-  HttpStatus,
+  HttpException,
   Inject,
   OnModuleInit,
   Param,
@@ -25,10 +24,10 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
 /**
- * El API Gateway NO contiene lógica de negocio: solo traduce HTTP a
- * mensajes Kafka.
- *  - Escrituras  -> emit()  (evento, 202 Accepted, consistencia eventual)
- *  - Lecturas    -> send()  (request/reply, devuelve el dato)
+ * El API Gateway NO contiene lógica de negocio: traduce HTTP a mensajes
+ * Kafka. TODO es request/reply (`send()`): espera la respuesta del
+ * microservicio y devuelve el recurso (201/200) o propaga el error de
+ * negocio como código HTTP (409/404/400/500).
  */
 @Controller('users')
 export class UsersController implements OnModuleInit {
@@ -37,63 +36,65 @@ export class UsersController implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    // Para los patrones request/reply hay que suscribir los reply topics.
-    this.client.subscribeToResponseOf(USERS_PATTERNS.FIND_ALL);
-    this.client.subscribeToResponseOf(USERS_PATTERNS.FIND_ONE);
+    // Todos los patrones son request/reply: hay que suscribir sus replies.
+    Object.values(USERS_PATTERNS).forEach((p) =>
+      this.client.subscribeToResponseOf(p),
+    );
     await this.client.connect();
   }
 
+  /**
+   * Envía la petición y espera la respuesta. Si el microservicio lanzó
+   * una RpcException, reconstruye el HttpException con su statusCode y
+   * mensaje original para que el cliente reciba el error correcto.
+   */
+  private async request<T>(pattern: string, payload: unknown): Promise<T> {
+    try {
+      return await firstValueFrom(
+        this.client.send<T>(pattern, JSON.stringify(payload)),
+      );
+    } catch (err: any) {
+      const status =
+        err?.statusCode ?? err?.error?.statusCode ?? err?.status ?? 500;
+      const message =
+        err?.message ??
+        err?.error?.message ??
+        (typeof err === 'string' ? err : 'Error procesando la solicitud');
+      throw new HttpException(message, Number(status) || 500);
+    }
+  }
+
   @Post()
-  @HttpCode(HttpStatus.ACCEPTED)
-  create(@Body() dto: CreateUserDto) {
+  create(@Body() dto: CreateUserDto): Promise<UserView> {
     const payload: CreateUserMessage = dto;
-    this.client.emit(USERS_PATTERNS.CREATE, JSON.stringify(payload));
-    return {
-      status: 'accepted',
-      message: 'Usuario en proceso de creación (consistencia eventual).',
-    };
+    return this.request<UserView>(USERS_PATTERNS.CREATE, payload);
   }
 
   @Get()
   findAll(): Promise<UserView[]> {
-    return firstValueFrom(
-      this.client.send<UserView[]>(USERS_PATTERNS.FIND_ALL, {}),
-    );
+    return this.request<UserView[]>(USERS_PATTERNS.FIND_ALL, {});
   }
 
   @Get(':id')
   findOne(
     @Param('id', new ParseUUIDPipe()) id: string,
   ): Promise<UserView | null> {
-    return firstValueFrom(
-      this.client.send<UserView | null>(
-        USERS_PATTERNS.FIND_ONE,
-        JSON.stringify({ id }),
-      ),
-    );
+    return this.request<UserView | null>(USERS_PATTERNS.FIND_ONE, { id });
   }
 
   @Put(':id')
-  @HttpCode(HttpStatus.ACCEPTED)
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateUserDto,
-  ) {
+  ): Promise<UserView> {
     const payload: UpdateUserMessage = { id, ...dto };
-    this.client.emit(USERS_PATTERNS.UPDATE, JSON.stringify(payload));
-    return {
-      status: 'accepted',
-      message: 'Usuario en proceso de actualización (consistencia eventual).',
-    };
+    return this.request<UserView>(USERS_PATTERNS.UPDATE, payload);
   }
 
   @Delete(':id')
-  @HttpCode(HttpStatus.ACCEPTED)
-  remove(@Param('id', new ParseUUIDPipe()) id: string) {
-    this.client.emit(USERS_PATTERNS.DELETE, JSON.stringify({ id }));
-    return {
-      status: 'accepted',
-      message: 'Usuario en proceso de eliminación (consistencia eventual).',
-    };
+  remove(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ id: string }> {
+    return this.request<{ id: string }>(USERS_PATTERNS.DELETE, { id });
   }
 }
