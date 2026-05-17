@@ -1,6 +1,6 @@
-import { Controller, Logger } from '@nestjs/common';
+import { Controller, HttpException, Logger } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import {
   USERS_PATTERNS,
   CreateUserMessage,
@@ -18,15 +18,15 @@ import { GetUserQuery } from './application/queries/impl/get-user.query';
 /**
  * El gateway publica los payloads como JSON string para evitar la
  * coerción "[object Object]" del serializador Kafka por defecto.
- * Aquí normalizamos: string -> objeto.
  */
 function parse<T>(raw: unknown): T {
   return (typeof raw === 'string' ? JSON.parse(raw) : raw) as T;
 }
 
 /**
- * Punto de entrada Kafka del microservicio. No contiene lógica de
- * negocio: delega en CommandBus (escrituras) y QueryBus (lecturas).
+ * Punto de entrada Kafka del microservicio. TODO es request/reply
+ * (`@MessagePattern`): las escrituras devuelven el recurso y los errores
+ * de negocio se propagan al gateway como `RpcException` con su statusCode.
  */
 @Controller()
 export class UsersController {
@@ -37,52 +37,67 @@ export class UsersController {
     private readonly queryBus: QueryBus,
   ) {}
 
-  // ── Escrituras: eventos Kafka (emit desde el gateway) ──────────────
+  /**
+   * Traduce las excepciones del dominio/aplicación (HttpException) a
+   * RpcException({ statusCode, message }) para que el gateway pueda
+   * reconstruir el código HTTP correcto.
+   */
+  private async run<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof HttpException) {
+        throw new RpcException({
+          statusCode: e.getStatus(),
+          message: e.message,
+        });
+      }
+      this.logger.error(`Error no controlado: ${(e as Error).message}`);
+      throw new RpcException({
+        statusCode: 500,
+        message: (e as Error).message ?? 'Error interno',
+      });
+    }
+  }
 
-  @EventPattern(USERS_PATTERNS.CREATE)
-  async create(@Payload() raw: unknown) {
+  // ── Escrituras: request/reply, devuelven el recurso ────────────────
+
+  @MessagePattern(USERS_PATTERNS.CREATE)
+  create(@Payload() raw: unknown): Promise<UserView> {
     const msg = parse<CreateUserMessage>(raw);
-    try {
-      await this.commandBus.execute(
+    return this.run(() =>
+      this.commandBus.execute(
         new CreateUserCommand(msg.firstName, msg.lastName, msg.email),
-      );
-    } catch (err) {
-      this.logger.error(`Error creando usuario: ${(err as Error).message}`);
-    }
+      ),
+    );
   }
 
-  @EventPattern(USERS_PATTERNS.UPDATE)
-  async update(@Payload() raw: unknown) {
+  @MessagePattern(USERS_PATTERNS.UPDATE)
+  update(@Payload() raw: unknown): Promise<UserView> {
     const { id, ...changes } = parse<UpdateUserMessage>(raw);
-    try {
-      await this.commandBus.execute(new UpdateUserCommand(id, changes));
-    } catch (err) {
-      this.logger.error(
-        `Error actualizando usuario: ${(err as Error).message}`,
-      );
-    }
+    return this.run(() =>
+      this.commandBus.execute(new UpdateUserCommand(id, changes)),
+    );
   }
 
-  @EventPattern(USERS_PATTERNS.DELETE)
-  async remove(@Payload() raw: unknown) {
+  @MessagePattern(USERS_PATTERNS.DELETE)
+  remove(@Payload() raw: unknown): Promise<{ id: string }> {
     const msg = parse<DeleteUserMessage>(raw);
-    try {
-      await this.commandBus.execute(new DeleteUserCommand(msg.id));
-    } catch (err) {
-      this.logger.error(`Error eliminando usuario: ${(err as Error).message}`);
-    }
+    return this.run(() =>
+      this.commandBus.execute(new DeleteUserCommand(msg.id)),
+    );
   }
 
-  // ── Lecturas: request/reply Kafka (send desde el gateway) ──────────
+  // ── Lecturas: request/reply ────────────────────────────────────────
 
   @MessagePattern(USERS_PATTERNS.FIND_ALL)
   findAll(): Promise<UserView[]> {
-    return this.queryBus.execute(new GetUsersQuery());
+    return this.run(() => this.queryBus.execute(new GetUsersQuery()));
   }
 
   @MessagePattern(USERS_PATTERNS.FIND_ONE)
   findOne(@Payload() raw: unknown): Promise<UserView | null> {
     const msg = parse<FindOneMessage>(raw);
-    return this.queryBus.execute(new GetUserQuery(msg.id));
+    return this.run(() => this.queryBus.execute(new GetUserQuery(msg.id)));
   }
 }
